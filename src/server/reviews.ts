@@ -1,6 +1,6 @@
 import { learningConstructions } from '../shared/learning';
 import { isVisualWordMode, wordCardFor } from '../shared/word-cards';
-import { recognizeRoute } from '../shared/prior-learning';
+import { loadRecognition, projectRecognition } from './prior-learning';
 import { initialLearningState } from '../shared/learning';
 import { wordTargets, lexemeIds } from '../shared/meanings';
 import { repeatTypes } from '../shared/types';
@@ -341,16 +341,11 @@ export async function progressFor(database:Database,userId:string,course:Course)
  for(const row of attempts)for(const type of types(row.mode,row.item_id))byType[type].reviewedToday+=row.count;
  const introducedWordIds=[...introduced(snap)];const introducedSkillIds=[...introduced(snap,true)];
  const completedRoutes=await database.sql`select lesson_id,state from learning_states where user_id=${userId}`;
- const recognizedTargets=await database.sql`select kind,item_id,reviewed from prior_learning where user_id=${userId}`;
- const recognizedLessons=await database.sql`select lesson_id from prior_learning_lessons where user_id=${userId}`;
- const recognizedKeys=new Set<string>(recognizedTargets.map((row:any)=>row.kind+':'+row.item_id));
- if(recognizedTargets.length)for(const row of snap.states)if(row.mode!=='counter')recognizedKeys.add((row.mode==='grammar'?'grammar:':'word:')+row.item_id);
+ const recognition=await loadRecognition(database.sql,userId), recognizedTargets=recognition.rows;
  for(const route of course.learning??[]) {
   const row=completedRoutes.find((row:any)=>row.lesson_id===route.lessonId);
-  if(recognizedTargets.length||recognizedLessons.some((row:any)=>row.lesson_id===route.lessonId)||row?.state.recognizedStepIds?.length||row?.state.skippedStepIds?.length){
-   const projected=recognizeRoute(course,route,row?.state??initialLearningState(route),recognizedKeys,recognizedLessons.some((row:any)=>row.lesson_id===route.lessonId));
-   if(row)row.state=projected;else completedRoutes.push({lesson_id:route.lessonId,state:projected});
-  }
+  const projected=projectRecognition(course,route,row?.state??initialLearningState(route),recognition);
+  if(row)row.state=projected;else completedRoutes.push({lesson_id:route.lessonId,state:projected});
  }
  const selected=(await settingsFor(database,userId)).repeatTypes;const repeatDue=[...dueKeys.values()].filter(item=>itemRepeatTypes(course,item).some(type=>selected.includes(type))).length;
  return {priorLearning:recognizedTargets.map((row:any)=>({kind:row.kind,itemId:row.item_id,canUndo:!row.reviewed})),byType,repeatDue,counters:snap.counters,introducedWordIds,introducedLexemeIds:[...lexemeIds(course,introducedWordIds)],introducedSkillIds,completedLessons:course.lessons.filter(lesson=>course.learning ? completedRoutes.some((row:any)=>row.lesson_id===lesson.id&&row.state.partIndex>0&&row.state.pendingStepIds.length===0) : course.words.some(word=>word.lessonIds.includes(lesson.id))&&course.words.filter(word=>!word.trainingOnly&&word.lessonIds.includes(lesson.id)&&word.reviewStatus!=='draft'&&validSegments(word)).every(word=>introducedWordIds.includes(word.id))&&course.skills.filter(skill=>skill.lessonIds.includes(lesson.id)).every(skill=>introducedSkillIds.includes(skill.id))).length,totalLessons:course.lessons.length,wordsIntroducedToday:snap.wordsToday,skillsIntroducedToday:snap.skillsToday,byMode};
