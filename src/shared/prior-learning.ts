@@ -24,15 +24,14 @@ export function priorTargets(course: Course, selection: PriorScope): PriorTarget
 
 /** A projection only: recognition never adds a completed answer to durable route state. */
 export function recognizeRoute(course: Course, route: GuidedLesson, state: LearningRouteState, targets: Set<string>, whole: boolean): LearningRouteState {
-  const core=priorTargets(course,{lessonId:route.lessonId,scope:'main'});
-  if(!whole && !route.goals.some(goal=>goal.parts.some(part=>part.tasks?.length)) && core.length && core.every(target=>targets.has(target.kind+':'+target.id)))whole=true;
   const contentSkipped = new Set(state.contentSkippedStepIds ?? []);
   const parts = learningParts(route), done = new Set(state.completedStepIds.filter(id=>!state.skippedStepIds?.includes(id) || contentSkipped.has(id))), recognized = new Set<string>();
   const known = (step: LearningStep) => whole || ('wordId' in step && ['word-intro','word-practice'].includes(step.kind) && targets.has('word:'+step.wordId)) ||
     ('exerciseId' in step && targets.has('grammar:'+course.exercises.find(exercise => exercise.id === step.exerciseId)?.skillId));
   for (const part of parts) {
     for (const step of part) if (known(step) && !done.has(step.id)) recognized.add(step.id);
-    if (part.some(step => recognized.has(step.id)) && part.every(step => step.kind === 'part-complete' || step.kind === 'video' || done.has(step.id) || recognized.has(step.id)))
+    // Knowing the words does not mean the dialogue has been watched or skipped.
+    if (part.some(step => recognized.has(step.id)) && part.every(step => step.kind === 'part-complete' || done.has(step.id) || recognized.has(step.id)))
       for (const step of part) if (!done.has(step.id)) recognized.add(step.id);
   }
   const index = parts.findIndex(part => part.some(step => !done.has(step.id) && !recognized.has(step.id)));

@@ -9,13 +9,29 @@ import { ReviewError } from './reviews';
 export { markPriorLearning } from './prior-learning-legacy';
 import type { GuidedLesson, LearningRouteState } from '../shared/learning';
 
-export async function recognizedState(sql: Database['sql'], userId: string, course: Course, route: GuidedLesson, state: LearningRouteState) {
-  const rows = await sql`select kind,item_id from prior_learning where user_id=${userId}`;
-  const [lesson] = await sql`select lesson_id from prior_learning_lessons where user_id=${userId} and lesson_id=${route.lessonId}`;
-  if (!rows.length && !lesson && !state.recognizedStepIds?.length && !state.skippedStepIds?.length) return state;
+export async function loadRecognition(sql: Database['sql'], userId: string) {
+  const rows = await sql`select p.kind,p.item_id,p.request_id,p.reviewed,c.payload->'selection'->>'lessonId' as lesson_id
+    from prior_learning p left join prior_learning_commands c on c.request_id=p.request_id and c.user_id=p.user_id where p.user_id=${userId}`;
+  const lessons = await sql`select lesson_id from prior_learning_lessons where user_id=${userId}`;
+  const legacy = rows.some((row:any)=>row.request_id===null)
+    ? await sql`select distinct payload->>'itemId' as lesson_id from prior_learning_actions where user_id=${userId} and payload->>'kind'='lesson' and payload->>'action'='mark'` : [];
+  return {rows,lessons:new Set<string>(lessons.map((row:any)=>row.lesson_id)),legacy:new Set<string>(legacy.map((row:any)=>row.lesson_id))};
+}
+export function projectRecognition(course: Course, route: GuidedLesson, state: LearningRouteState, recognition: Awaited<ReturnType<typeof loadRecognition>>) {
+  // Shared vocabulary keeps its SRS schedule; a bulk lesson mark belongs to that lesson.
+  const rows=recognition.rows.filter((row:any)=>row.lesson_id===null || row.lesson_id===route.lessonId);
+  let whole=recognition.lessons.has(route.lessonId);
+  if (!rows.length && !whole && !state.recognizedStepIds?.length && !state.skippedStepIds?.length) return state;
   const targets=new Set<string>(rows.map((row:any)=>row.kind+':'+row.item_id));
-  if(rows.length){const schedules=await sql`select item_id,mode from review_states where user_id=${userId} and mode<>'counter'`;for(const row of schedules)targets.add((row.mode==='grammar'?'grammar:':'word:')+row.item_id);}
-  return recognizeRoute(course,route,state,targets,!!lesson);
+  // Older clients saved whole-lesson intent in an immutable command receipt.
+  if(!whole && recognition.legacy.has(route.lessonId)) {
+    const core=priorTargets(course,{lessonId:route.lessonId,scope:'main'});
+    whole=!!core.length && core.every(target=>targets.has(target.kind+':'+target.id));
+  }
+  return recognizeRoute(course,route,state,targets,whole);
+}
+export async function recognizedState(sql: Database['sql'], userId: string, course: Course, route: GuidedLesson, state: LearningRouteState) {
+  return projectRecognition(course,route,state,await loadRecognition(sql,userId));
 }
 export async function recognizePriorLearning(database: Database, userId: string, course: Course, input: PriorCommand): Promise<PriorResult> {
   return database.sql.begin(async tx => {

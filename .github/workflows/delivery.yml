@@ -50,6 +50,8 @@ jobs:
         run: bun tests/integration.visual-word-cards.browser.ts
       - name: Browser prior learning in Canvas and React
         run: bun tests/integration.prior-learning.browser.ts
+      - name: Browser embedded lesson videos after recognition
+        run: bun tests/integration.lesson-progress.browser.ts
       - name: Browser learner feedback interactions
         run: bun tests/integration.learner-interaction.browser.ts
       - name: Browser FSRS intervals and scheduled return
